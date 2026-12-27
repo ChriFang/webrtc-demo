@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Linux 应用 → 浏览器：WebRTC 音视频接收示例</title>
+  <style>
+    body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 2rem; max-width: 960px; }
+    video { width: 640px; max-width: 100%; background: #000; border-radius: 6px; display: block; margin: 1rem 0; }
+    #log { background: #111; color: #d6f5d6; padding: 1rem; height: 200px; overflow: auto;
+           font: 12px/1.5 ui-monospace, Consolas, monospace; border-radius: 6px; }
+    .row { display: flex; gap: 1rem; align-items: center; margin: 1rem 0; }
+    button { padding: .5rem 1rem; font-size: 1rem; }
+  </style>
+</head>
+<body>
+  <h2>pc_media：Linux 应用 → 浏览器（音视频）</h2>
+  <p>
+    本页是 WebRTC 的 <b>answerer</b>。请先在 Linux 上运行
+    <code>./build/pc_media</code>（它负责 V4L2/ALSA 采集、VP8/Opus 编码，
+    并用内置 WebSocket 服务器发 offer）。
+  </p>
+  <p>
+    点击下面的按钮建立连接（浏览器要求用户手势才允许自动播放声音）。
+    同一时间只能连一个页面——这个 demo 是单会话的。
+  </p>
+  <p>
+    默认会使用 TURN（本机 3478 端口）。要验证媒体确实走中继，在地址后加
+    <code>?relay=1</code> 强制只使用 relay 候选；关闭 TURN 加 <code>?turn=0</code>。
+  </p>
+
+  <div class="row">
+    <button id="start">连接并播放</button>
+    <span id="status">未连接</span>
+  </div>
+
+  <video id="video" autoplay playsinline controls></video>
+  <div id="log"></div>
+
+<script src="ice.js"></script>
+<script>
+const logEl = document.getElementById('log');
+const statusEl = document.getElementById('status');
+const videoEl = document.getElementById('video');
+const startBtn = document.getElementById('start');
+
+function log(...args) {
+  const line = args.map(a => typeof a === 'string' ? a : JSON.stringify(a)).join(' ');
+  logEl.textContent += line + '\n';
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+// pc_media 默认监听 8000；页面用 http 提供，所以这里用 ws://
+const WS_URL = `ws://${location.hostname}:8000/`;
+
+let pc = null;
+let ws = null;
+let remoteDescriptionSet = false;
+const pendingCandidates = [];
+
+async function start() {
+  if (pc) return;
+  startBtn.disabled = true;
+  statusEl.textContent = '连接中…';
+
+  ws = new WebSocket(WS_URL);
+  pc = new RTCPeerConnection(window.WEBRTC_ICE_CONFIG);
+  log('ICE 配置:', window.WEBRTC_ICE_CONFIG.iceServers.map((s) => s.urls),
+      'policy:', window.WEBRTC_ICE_CONFIG.iceTransportPolicy);
+  for (const w of window.WEBRTC_ICE_WARNINGS || []) log('ICE 警告:', w);
+
+  // 原生端用一个 MSID("stream1") 发送 video+audio，浏览器会归到同一个流里
+  const remoteStream = new MediaStream();
+  pc.ontrack = (e) => {
+    remoteStream.addTrack(e.track);
+    videoEl.srcObject = remoteStream;
+    log('收到轨道:', e.track.kind, e.track.label);
+    videoEl.play().catch(err => log('自动播放被拦截，请手动点播放:', err.message));
+  };
+
+  pc.onicecandidate = (e) => {
+    if (e.candidate && ws.readyState === WebSocket.OPEN) {
+      log('本地候选:', window.iceCandidateType(e.candidate), e.candidate.protocol || '');
+      ws.send(JSON.stringify({
+        type: 'candidate',
+        candidate: e.candidate.candidate,
+        mid: e.candidate.sdpMid
+      }));
+    }
+  };
+
+  pc.onconnectionstatechange = () => {
+    log('连接状态:', pc.connectionState);
+    statusEl.textContent = pc.connectionState;
+  };
+  pc.oniceconnectionstatechange = () => log('ICE 状态:', pc.iceConnectionState);
+
+  ws.onopen = () => {
+    log('信令 WebSocket 已连接，等待原生端 offer');
+    statusEl.textContent = '等待 offer…';
+  };
+  ws.onclose = () => log('信令 WebSocket 已关闭');
+  ws.onerror = () => log('信令 WebSocket 错误（pc_media 是否已启动？8000 端口是否可达？）');
+
+  ws.onmessage = async (ev) => {
+    const msg = JSON.parse(ev.data);
+
+    if (msg.type === 'offer') {
+      await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+      remoteDescriptionSet = true;
+      log('已设置远端 offer');
+
+      // offer 设置完再处理排队的候选（trickle ICE 可能先于 offer 到达）
+      for (const cand of pendingCandidates) {
+        try { await pc.addIceCandidate(cand); } catch (e) { log('addIceCandidate 失败:', e.message); }
+      }
+      pendingCandidates.length = 0;
+
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      ws.send(JSON.stringify({ type: 'answer', sdp: answer.sdp }));
+      log('已发送 answer');
+    } else if (msg.type === 'candidate' && msg.candidate) {
+      const cand = { candidate: msg.candidate, sdpMid: msg.mid || undefined };
+      if (!remoteDescriptionSet) {
+        pendingCandidates.push(cand);
+        return;
+      }
+      try {
+        await pc.addIceCandidate(cand);
+      } catch (e) {
+        log('addIceCandidate 失败:', e.message);
+      }
+    }
+  };
+}
+
+startBtn.onclick = start;
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/fang/work/code/test/webrtc/examples/libdatachannel-c/build/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

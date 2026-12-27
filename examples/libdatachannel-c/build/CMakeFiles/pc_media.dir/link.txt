@@ -1,0 +1,1 @@
+/usr/bin/cc -Wl,--dependency-file=CMakeFiles/pc_media.dir/link.d CMakeFiles/pc_media.dir/pc_media.c.o CMakeFiles/pc_media.dir/ice_config.c.o -o pc_media  -Wl,-rpath,/usr/local/lib /usr/local/lib/libdatachannel.so.0.25.0 /usr/lib/x86_64-linux-gnu/libjson-c.so /usr/lib/x86_64-linux-gnu/libvpx.so -lm /usr/lib/x86_64-linux-gnu/libopus.so /usr/lib/x86_64-linux-gnu/libasound.so

@@ -1,0 +1,1 @@
+/usr/bin/cc -Wl,--dependency-file=CMakeFiles/pc_server.dir/link.d CMakeFiles/pc_server.dir/pc_server.c.o CMakeFiles/pc_server.dir/ice_config.c.o -o pc_server  -Wl,-rpath,/usr/local/lib /usr/local/lib/libdatachannel.so.0.25.0 /usr/lib/x86_64-linux-gnu/libjson-c.so

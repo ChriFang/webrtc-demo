@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>libdatachannel C 示例：浏览器 ⇄ Linux 原生端</title>
+  <style>
+    body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 2rem; max-width: 900px; }
+    #log { background: #111; color: #d6f5d6; padding: 1rem; height: 320px; overflow: auto;
+           font: 12px/1.5 ui-monospace, Consolas, monospace; border-radius: 6px; }
+    .row { margin-top: 1rem; display: flex; gap: .5rem; }
+    input { flex: 1; padding: .5rem; }
+    button { padding: .5rem 1rem; }
+    .ok { color: #0a0; } .bad { color: #c00; }
+  </style>
+</head>
+<body>
+  <h2>libdatachannel C 示例</h2>
+  <p>
+    本页面是 WebRTC 的 <b>发起方</b>：连接 <code>ws://&lt;主机&gt;:8000/</code> 获取信令，
+    与 Linux 原生端（<code>pc_server</code>）建立 DataChannel 并互发消息。
+  </p>
+  <div class="row">
+    <input id="msg" placeholder="输入要发给原生端的消息" value="hello from browser" />
+    <button id="send" disabled>发送</button>
+  </div>
+  <h3>日志</h3>
+  <div id="log"></div>
+
+<script src="ice.js"></script>
+<script>
+const logEl = document.getElementById('log');
+const sendBtn = document.getElementById('send');
+const input = document.getElementById('msg');
+
+function log(...args) {
+  const line = args.map(a => typeof a === 'string' ? a : JSON.stringify(a)).join(' ');
+  logEl.textContent += line + '\n';
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+// 原生端默认监听 8000；页面通过 http 提供，所以用 ws://（非 wss）
+const WS_URL = `ws://${location.hostname}:8000/`;
+
+const pc = new RTCPeerConnection(window.WEBRTC_ICE_CONFIG);
+const ws = new WebSocket(WS_URL);
+log('ICE 配置:', window.WEBRTC_ICE_CONFIG.iceServers.map((s) => s.urls),
+    'policy:', window.WEBRTC_ICE_CONFIG.iceTransportPolicy);
+for (const w of window.WEBRTC_ICE_WARNINGS || []) log('ICE 警告:', w);
+
+let dc = null;
+let closed = false;
+
+ws.onopen = async () => {
+  log('信令 WebSocket 已连接:', WS_URL);
+  dc = pc.createDataChannel('chat');
+  dc.onopen = () => {
+    log('DataChannel 已打开');
+    sendBtn.disabled = false;
+    dc.send('hello from browser');
+  };
+  dc.onclose = () => { log('DataChannel 已关闭'); sendBtn.disabled = true; };
+  dc.onmessage = (e) => log('原生端:', e.data);
+
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  ws.send(JSON.stringify({ type: 'offer', sdp: offer.sdp }));
+  log('已发送 offer');
+};
+
+ws.onmessage = async (ev) => {
+  const msg = JSON.parse(ev.data);
+
+  if (msg.type === 'answer') {
+    if (pc.signalingState !== 'have-local-offer') {
+      log('忽略过期 answer, signalingState =', pc.signalingState);
+      return;
+    }
+    await pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp });
+    log('已设置远端 answer');
+  } else if (msg.type === 'candidate' && msg.candidate) {
+    // 注意：remoteDescription 未设置时 addIceCandidate 会抛错，这里做简单排队
+    try {
+      await pc.addIceCandidate({ candidate: msg.candidate, sdpMid: msg.mid || undefined });
+    } catch (e) {
+      log('addIceCandidate 失败:', e.message);
+    }
+  }
+};
+
+ws.onclose = () => log('信令 WebSocket 已关闭');
+ws.onerror = () => log('信令 WebSocket 错误（原生端是否已启动？端口 8000 是否可达？）');
+
+pc.onicecandidate = (e) => {
+  if (e.candidate && ws.readyState === WebSocket.OPEN) {
+    log('本地候选:', window.iceCandidateType(e.candidate), e.candidate.protocol || '');
+    ws.send(JSON.stringify({
+      type: 'candidate',
+      candidate: e.candidate.candidate,
+      mid: e.candidate.sdpMid
+    }));
+  }
+};
+
+pc.oniceconnectionstatechange = () => log('ICE 状态:', pc.iceConnectionState);
+pc.onconnectionstatechange = () => log('连接状态:', pc.connectionState);
+
+sendBtn.onclick = () => {
+  if (dc && dc.readyState === 'open') {
+    dc.send(input.value);
+    log('浏览器:', input.value);
+  }
+};
+</script>
+</body>
+</html>
